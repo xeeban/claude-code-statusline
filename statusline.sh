@@ -117,6 +117,7 @@ eval "$(printf '%s' "$input" | jq -r '
   "model=\(get(.model.display_name) | if type == "string" then sub(" *\\(.*\\)"; "") else "unknown" end | @sh)",
   "ctx_size=\(get(.context_window.context_window_size) | int | @sh)",
   "duration_ms=\(get(.cost.total_duration_ms) | int | @sh)",
+  "cost_cents=\(get(.cost.total_cost_usd) | if type == "number" and . > 0 and . < 1e9 then . * 100 + 0.5 | floor else 0 end | @sh)",
   "rl_5h_pct=\(get(.rate_limits.five_hour.used_percentage) | str | @sh)",
   "rl_5h_reset=\(get(.rate_limits.five_hour.resets_at) | str | @sh)",
   "rl_7d_pct=\(get(.rate_limits.seven_day.used_percentage) | str | @sh)",
@@ -128,7 +129,7 @@ eval "$(printf '%s' "$input" | jq -r '
 # Defaults if jq fails or fields are missing
 cwd=${cwd:-}; session_id=${session_id:-}; transcript_path=${transcript_path:-}
 used=${used:-0}; model=${model:-unknown}; ctx_size=${ctx_size:-0}
-duration_ms=${duration_ms:-0}
+duration_ms=${duration_ms:-0}; cost_cents=${cost_cents:-0}
 rl_5h_pct=${rl_5h_pct:-}; rl_5h_reset=${rl_5h_reset:-}
 rl_7d_pct=${rl_7d_pct:-}; rl_7d_reset=${rl_7d_reset:-}
 cache_warm=${cache_warm:-}; cache_expires=${cache_expires:-}
@@ -140,6 +141,7 @@ case "$rl_5h_pct" in ""|*[!0-9.]*|*.*.*) rl_5h_pct="" ;; esac
 case "$rl_7d_pct" in ""|*[!0-9.]*|*.*.*) rl_7d_pct="" ;; esac
 # expires_at is null (jq → 0) when the last response reported no cache tokens
 case "$cache_expires" in ""|0|*[!0-9]*) cache_expires="" ;; esac
+case "$cost_cents" in ""|*[!0-9]*) cost_cents=0 ;; esac
 for _var in rl_5h_reset rl_7d_reset rl_5h_pct rl_7d_pct; do strip_zeros "$_var"; done
 
 # Validate model name: must match "Name N" or "Name N.N" (e.g. "Fable 5", "Opus 4.6", "Haiku 4.5")
@@ -157,7 +159,7 @@ safe_id=$(printf '%s' "$session_id" | tr -dc 'a-zA-Z0-9_-')
 # Indicators to hide, from CLAUDE_STATUSLINE_HIDE: a comma-separated list of
 # names (branch, diff, model, context, tpm, limits, cache). Spaces are
 # tolerated and unknown names are ignored. A hidden indicator also skips the
-# work behind it. Opt-in indicators (session) are listed the same way in
+# work behind it. Opt-in indicators (session, dir, cost) are listed the same way in
 # CLAUDE_STATUSLINE_SHOW.
 hide_list=",$(printf '%s' "${CLAUDE_STATUSLINE_HIDE:-}" | tr -d ' '),"
 show_list=",$(printf '%s' "${CLAUDE_STATUSLINE_SHOW:-}" | tr -d ' '),"
@@ -617,7 +619,14 @@ if shown session && ! hidden session && [ -n "$session_id" ] && [ -n "${CLAUDE_C
   session_name=$(middle_truncate "$session_name")
 fi
 
-# ─── Line 1: name, branch, diff, model, context, tpm ───
+# Working directory's folder name, or ~ at home, cleaned the same way
+dir_name=""
+if shown dir && ! hidden dir && [ -n "$cwd" ]; then
+  dir_name=$(jq -rn --arg cwd "$cwd" --arg home "${HOME:-}" '$cwd | if $home != "" and . == $home then "~" else sub("/+$"; "") | split("/") | last // "" end | gsub("[[:cntrl:]\u00ad\u061c\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"; "") | select(test("\\S"))' 2>/dev/null)
+  dir_name=$(middle_truncate "$dir_name")
+fi
+
+# ─── Line 1: name, dir, branch, diff, model, context, tpm, cost ───
 
 # emit FORMAT [ARG...]: print one segment, separated from the previous one
 line1_empty=1
@@ -628,6 +637,9 @@ emit() {
 
 if [ -n "$session_name" ]; then
   emit "${dim}⌂ %s${reset}" "$session_name"
+fi
+if [ -n "$dir_name" ]; then
+  emit "${dim}▸ %s${reset}" "$dir_name"
 fi
 if ! hidden branch && [ -n "$branch" ]; then
   if [ -n "$worktree_name" ]; then
@@ -675,6 +687,9 @@ if [ "$tpm" -gt 0 ]; then
     bolt="ϟ"
   fi
   emit "${dim}${bolt} %s tpm${reset}" "$tpm_display"
+fi
+if shown cost && ! hidden cost && [ "$cost_cents" -gt 0 ]; then
+  emit "${dim}\$%d.%02d${reset}" "$((cost_cents / 100))" "$((cost_cents % 100))"
 fi
 
 # ─── Line 2: rate limit usage, prompt cache ───

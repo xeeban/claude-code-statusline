@@ -210,14 +210,27 @@ pub fn name(session_id: &str) -> Option<String> {
             newest = Some((updated, record));
         }
     }
-    let name: String = newest?
-        .1
-        .get("name")?
-        .as_str()?
+    printable(newest?.1.get("name")?.as_str()?)
+}
+
+/// The working directory's folder name, or `~` at home. None for `/`.
+pub fn folder(cwd: &str, home: &str) -> Option<String> {
+    if !home.is_empty() && cwd == home {
+        return Some("~".to_owned());
+    }
+    printable(cwd.trim_end_matches('/').rsplit('/').next().unwrap_or(""))
+}
+
+/// Text from outside the payload's own fields, made safe to print: control,
+/// zero-width, and bidi characters are dropped so it can't move the cursor,
+/// recolor the line, or reverse what follows. None when nothing visible is
+/// left.
+fn printable(s: &str) -> Option<String> {
+    let s: String = s
         .chars()
         .filter(|&c| !c.is_control() && !is_invisible_format(c))
         .collect();
-    (!name.trim().is_empty()).then_some(name)
+    (!s.trim().is_empty()).then_some(s)
 }
 
 /// Zero-width, bidi, and line-separator characters, which `is_control` lets

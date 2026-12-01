@@ -1,6 +1,6 @@
 //! Segment formatting and colors.
 //!
-//! Line 1: ⌂ name  ⌥ branch  +N -N  ✦ model  ██▒░░ N%  ϟ N tpm
+//! Line 1: ⌂ name  ▸ dir  ⌥ branch  +N -N  ✦ model  ██▒░░ N%  ϟ N tpm  $N.NN
 //! Line 2: 5h N% XhYm  7d N% XdYh  cache Nm  ✔ statusline N.N.N
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -58,6 +58,11 @@ pub fn middle_truncate(s: &str) -> String {
 /// the branch.
 pub fn session_name(name: &str) -> String {
     format!("{DIM}⌂ {}{RESET}", middle_truncate(name))
+}
+
+/// The working directory's folder name, dim like the session name.
+pub fn dir(name: &str) -> String {
+    format!("{DIM}▸ {}{RESET}", middle_truncate(name))
 }
 
 pub fn branch(b: &Branch) -> String {
@@ -167,6 +172,11 @@ pub fn tpm(tpm: i64) -> Option<String> {
     Some(format!("{DIM}{bolt} {display} tpm{RESET}"))
 }
 
+/// Session cost in dollars and cents, dim. None below half a cent.
+pub fn cost(cents: i64) -> Option<String> {
+    (cents > 0).then(|| format!("{DIM}${}.{:02}{RESET}", cents / 100, cents % 100))
+}
+
 fn fmt_countdown(s: i64) -> String {
     match s {
         86_400.. => format!("{}d {}h", s / 86_400, s % 86_400 / 3600),
@@ -271,6 +281,15 @@ mod tests {
             middle_truncate("ab👩\u{200D}💻cdefghijklmnopqrstuvwxyz"),
             "ab👩\u{200D}💻cdefg…rstuvwxyz"
         );
+    }
+
+    #[test]
+    fn cost_display() {
+        let plain = |c| cost(c).map(|s| s.replace(DIM, "").replace(RESET, ""));
+        assert_eq!(cost(0), None);
+        assert_eq!(plain(5).unwrap(), "$0.05");
+        assert_eq!(plain(1234).unwrap(), "$12.34");
+        assert_eq!(plain(100_000).unwrap(), "$1000.00");
     }
 
     #[test]
